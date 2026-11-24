@@ -94,7 +94,7 @@ end)
 
 local Main = Instance.new("Frame")
 Main.BackgroundColor3 = Color3.fromRGB(15, 15, 20)
--- Изменено: высота окна увеличена до 460, чтобы нижние кнопки не прилипали к краю
+-- Высота окна увеличена до 460, чтобы нижние кнопки не прилипали к краю
 Main.Size = UDim2.new(0, 820, 0, 460)
 Main.Position = UDim2.new(0.5, -410, 0.5, -230)
 Main.Active = true
@@ -881,7 +881,6 @@ MinBtn.MouseButton1Click:Connect(function()
         setMainSizeKeepRight(250, 35, true)
         MinBtn.Text = "+"
     else
-        -- Изменено: при разворачивании возвращаем актуальную высоту 460
         setMainSizeKeepRight(820, 460, true, function()
             ContentFrame.Visible = true
             TabBar.Visible = true
@@ -1209,7 +1208,7 @@ infoText.Text = [[============================
 KRALLDEN SPY - FEATURE GUIDE
 ============================
 
-[SETTINGS MENU - RIGHT SIDE]
+[SETTINGS MENU]
 - FS SPY: Intercepts RemoteEvents (FireServer)
 - FC SPY: Intercepts RemoteEvents (FireClient)
 - IS SPY: Intercepts RemoteFunctions (InvokeServer)
@@ -1230,7 +1229,7 @@ Intercepted events will appear in the list on the left.
 
 [BOTTOM BUTTONS]
 - COPY ARGS: Copies the event arguments to the clipboard.
-- SORT: Formats events with new lines for better readability (very useful for events with many arguments).
+- SORT: Sorts the event arguments with new lines (extremely useful for events with a large number of arguments, took a long time to make).
 - COPY SCRIPT: Copies the ready-to-execute script to the clipboard.
 - EXECUTE: Automatically injects the ready script (no need to copy-paste).
 - CLEAR LOG: Clears the entire normal event list.
@@ -1348,7 +1347,9 @@ task.spawn(function()
 
             local cleanName = d.name:match("[^%.%[%]]+$") or d.name
             cleanName = cleanName:gsub('^"', ''):gsub('"$', ''):gsub('%]$', '')
-            b.Text = string.format("[%s]%s [%s]", d.type, (d.isSelf and " [S]" or ""), cleanName)
+            
+            -- Изменено: убраны квадратные скобки вокруг самого названия ивента
+            b.Text = string.format("[%s]%s %s", d.type, (d.isSelf and " [S]" or ""), cleanName)
 
             if currentSelectionGUID == d.guid then
                 b.BackgroundColor3 = Color3.fromRGB(100, 50, 200)
