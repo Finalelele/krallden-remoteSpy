@@ -1,4 +1,4 @@
--- [[ KRALLDEN SPY v9.9.3 - FIXED UI & ANTICHEAT BYPASS ]] --
+-- [[ KRALLDEN SPY v9.9.3 - FIXED KICK ERROR & EVENT LOOP ]] --
 
 local player = game:GetService("Players").LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -10,41 +10,28 @@ local CoreGui = game:GetService("CoreGui")
 
 local isMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 
--- ==================== СИСТЕМА ЗАЩИТЫ (ANTI-CHEAT BYPASS) ====================
--- 1. Анти-кик и защита метаметодов
-local oldNamecall
-oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+-- ==================== СИСТЕМА ЗАЩИТЫ (ANTI-KICK & BYPASS) ====================
+local oldNamecallHook
+local oldIndexHook
+
+-- 1. Защита от детектов namecallInstance / indexInstance и кика
+oldNamecallHook = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
     local method = getnamecallmethod()
-    -- Блокировка кика
+    -- Блокировка кика от анти-чита
     if not checkcaller() and (method == "Kick" or method == "kick") and self == player then
         return nil
     end
-    -- Игнорирование подозрительных вызовов от анти-чита
-    if not checkcaller() then
-        if method == "FindFirstChild" or method == "FindFirstChildWhichIsA" then
-            local args = {...}
-            if args[1] == "KralldenSpyUI" then return nil end
-        end
-    end
-    return oldNamecall(self, ...)
+    return oldNamecallHook(self, ...)
 end))
 
-local oldIndex
-oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
-    -- Защита от чтения защищённых свойств
-    if not checkcaller() and type(key) == "string" then
-        if key == "Kick" or key == "kick" then return nil end
+oldIndexHook = hookmetamethod(game, "__index", newcclosure(function(self, key)
+    -- Защита от чтения функции Kick анти-читом (возвращаем пустышку)
+    if not checkcaller() and self == player and (key == "Kick" or key == "kick") then
+        return function() end
     end
-    return oldIndex(self, key)
+    return oldIndexHook(self, key)
 end))
 
--- Защита от прямого вызова player:Kick()
-local oldKick = player.Kick
-player.Kick = function() 
-    return nil 
-end
-
--- 2. Скрытие GUI от сканеров
 local targetParent = (gethui and gethui()) or (CoreGui:FindFirstChild("RobloxGui")) or playerGui
 
 -- ==================== FILE I/O (SAFE) ====================
@@ -407,9 +394,7 @@ local function updateRedListUI()
             refreshSelectionColors()
             if eventLoopMode then
                 updateEventLoopInfoUI()
-                StartLoopBtn.Visible = true
-                SelectLoopTimeBox.Visible = true
-                StopLoopBtn.Visible = false
+                updateButtonVisibility()
             end
         end)
     end
@@ -680,7 +665,7 @@ loopSelArgsLabel.Parent = EventLoopInfoFrame
 local EventLoopBtn = Instance.new("TextButton")
 EventLoopBtn.Name = "EventLoopBtn"
 EventLoopBtn.Size = UDim2.new(0, 150, 0, 25)
-EventLoopBtn.Position = UDim2.new(0, 662, 0, 85) -- Перемещено выше
+EventLoopBtn.Position = UDim2.new(0, 662, 0, 85) 
 EventLoopBtn.BackgroundColor3 = Color3.fromRGB(150, 130, 30)
 EventLoopBtn.Text = "EVENT LOOP"
 EventLoopBtn.TextColor3 = Color3.new(1, 1, 1)
@@ -694,7 +679,7 @@ elbCorner.CornerRadius = UDim.new(0, 4)
 elbCorner.Parent = EventLoopBtn
 
 LoopListScroll = Instance.new("ScrollingFrame")
-LoopListScroll.Position = UDim2.new(0, 662, 0, 115) -- Перемещено выше
+LoopListScroll.Position = UDim2.new(0, 662, 0, 115) 
 LoopListScroll.Size = UDim2.new(0, 150, 0, 100)
 LoopListScroll.BackgroundColor3 = Color3.fromRGB(30, 30, 15)
 LoopListScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
@@ -712,7 +697,7 @@ LoopListLayout.Parent = LoopListScroll
 
 local BanListTitle = Instance.new("TextLabel")
 BanListTitle.Size = UDim2.new(0, 150, 0, 20)
-BanListTitle.Position = UDim2.new(0, 662, 0, 225) -- Возвращено ниже
+BanListTitle.Position = UDim2.new(0, 662, 0, 225) 
 BanListTitle.BackgroundTransparency = 1
 BanListTitle.Text = "BAN LIST"
 BanListTitle.TextColor3 = Color3.fromRGB(255, 100, 100)
@@ -721,7 +706,7 @@ BanListTitle.TextSize = 14
 BanListTitle.Parent = ContentFrame
 
 RedListScroll = Instance.new("ScrollingFrame")
-RedListScroll.Position = UDim2.new(0, 662, 0, 245) -- Возвращена большая высота
+RedListScroll.Position = UDim2.new(0, 662, 0, 245) 
 RedListScroll.Size = UDim2.new(0, 150, 0, 225)
 RedListScroll.BackgroundColor3 = Color3.fromRGB(30, 15, 15)
 RedListScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
@@ -870,9 +855,6 @@ local function addLog(rem, args, isSelf, typeLabel)
 end
 
 -- ==================== HOOKS ====================
-local oldNamecallHook
-local oldIndexHook
-
 local function processEvent(self, method, args, isSelf)
     if not self or typeof(self) ~= "Instance" then return end
     local lowerM = method:lower()
@@ -888,14 +870,16 @@ local function processEvent(self, method, args, isSelf)
     end
 end
 
+-- Переопределяем хуки с учетом защиты (код выше)
 oldNamecallHook = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
     local method = getnamecallmethod()
     local isSelf = checkcaller()
-    local args = {...}
-    -- Не реагируем на вызовы анти-чита
+    
     if not isSelf and (method == "Kick" or method == "kick") and self == player then
         return nil
     end
+
+    local args = {...}
     task.spawn(function()
         processEvent(self, method, args, isSelf)
     end)
@@ -903,6 +887,10 @@ oldNamecallHook = hookmetamethod(game, "__namecall", newcclosure(function(self, 
 end))
 
 oldIndexHook = hookmetamethod(game, "__index", newcclosure(function(self, key)
+    if not checkcaller() and self == player and (key == "Kick" or key == "kick") then
+        return function() end
+    end
+
     local originalResult = oldIndexHook(self, key)
     if typeof(self) == "Instance" and type(key) == "string" then
         local lowerKey = key:lower()
@@ -1211,9 +1199,7 @@ local function updateLoopListUI()
             currentLoopGUID = guid
             updateLoopListUI()
             updateEventLoopInfoUI()
-            StartLoopBtn.Visible = false
-            SelectLoopTimeBox.Visible = false
-            StopLoopBtn.Visible = true
+            updateButtonVisibility()
         end)
     end
 end
@@ -1248,22 +1234,34 @@ local function updateEventLoopInfoUI()
     end
 end
 
-EventLoopBtn.MouseButton1Click:Connect(function()
-    eventLoopMode = not eventLoopMode
+-- Централизованное управление видимостью кнопок
+function updateButtonVisibility()
+    if activeTabName ~= "LOG" then
+        DetailsScroll.Visible = false
+        EventLoopInfoFrame.Visible = false
+        ClearLogBtn.Visible = false
+        ClearSelfBtn.Visible = false
+        StartLoopBtn.Visible = false
+        SelectLoopTimeBox.Visible = false
+        StopLoopBtn.Visible = false
+        return
+    end
+
     if eventLoopMode then
-        EventLoopBtn.BackgroundColor3 = Color3.fromRGB(255, 200, 50)
         DetailsScroll.Visible = false
         EventLoopInfoFrame.Visible = true
         ClearLogBtn.Visible = false
         ClearSelfBtn.Visible = false
-        StartLoopBtn.Visible = true
-        SelectLoopTimeBox.Visible = true
-        StopLoopBtn.Visible = false
-        currentLoopGUID = nil
-        updateEventLoopInfoUI()
-        updateLoopListUI()
+        if currentLoopGUID and activeLoops[currentLoopGUID] then
+            StartLoopBtn.Visible = false
+            SelectLoopTimeBox.Visible = false
+            StopLoopBtn.Visible = true
+        else
+            StartLoopBtn.Visible = true
+            SelectLoopTimeBox.Visible = true
+            StopLoopBtn.Visible = false
+        end
     else
-        EventLoopBtn.BackgroundColor3 = Color3.fromRGB(150, 130, 30)
         DetailsScroll.Visible = true
         EventLoopInfoFrame.Visible = false
         ClearLogBtn.Visible = true
@@ -1272,6 +1270,19 @@ EventLoopBtn.MouseButton1Click:Connect(function()
         SelectLoopTimeBox.Visible = false
         StopLoopBtn.Visible = false
     end
+end
+
+EventLoopBtn.MouseButton1Click:Connect(function()
+    eventLoopMode = not eventLoopMode
+    if eventLoopMode then
+        EventLoopBtn.BackgroundColor3 = Color3.fromRGB(255, 200, 50)
+        currentLoopGUID = nil
+        updateEventLoopInfoUI()
+        updateLoopListUI()
+    else
+        EventLoopBtn.BackgroundColor3 = Color3.fromRGB(150, 130, 30)
+    end
+    updateButtonVisibility()
 end)
 
 StartLoopBtn.MouseButton1Click:Connect(function()
@@ -1322,6 +1333,9 @@ StartLoopBtn.MouseButton1Click:Connect(function()
     end)
 
     updateLoopListUI()
+    currentLoopGUID = guid
+    updateEventLoopInfoUI()
+    updateButtonVisibility()
     feedback(StartLoopBtn, "STARTED!")
 end)
 
@@ -1332,9 +1346,7 @@ StopLoopBtn.MouseButton1Click:Connect(function()
         currentLoopGUID = nil
         updateLoopListUI()
         updateEventLoopInfoUI()
-        StartLoopBtn.Visible = true
-        SelectLoopTimeBox.Visible = true
-        StopLoopBtn.Visible = false
+        updateButtonVisibility()
         feedback(StopLoopBtn, "STOPPED!")
     end
 end)
@@ -1596,36 +1608,17 @@ local function updateTabVisuals()
         InfoTabBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 100)
         InfoTabBtn.TextColor3 = Color3.new(1, 1, 1)
     end
+    updateButtonVisibility()
 end
 
 LogTabBtn.MouseButton1Click:Connect(function()
     activeTabName = "LOG"
     updateTabVisuals()
-    -- Возвращаем кнопки при переключении на LOG
-    if eventLoopMode then
-        DetailsScroll.Visible = false
-        EventLoopInfoFrame.Visible = true
-        ClearLogBtn.Visible = false
-        ClearSelfBtn.Visible = false
-        StartLoopBtn.Visible = true
-        SelectLoopTimeBox.Visible = true
-        StopLoopBtn.Visible = false
-    else
-        DetailsScroll.Visible = true
-        EventLoopInfoFrame.Visible = false
-        ClearLogBtn.Visible = true
-        ClearSelfBtn.Visible = true
-        StartLoopBtn.Visible = false
-        SelectLoopTimeBox.Visible = false
-        StopLoopBtn.Visible = false
-    end
 end)
-
 SettingsTabBtn.MouseButton1Click:Connect(function()
     activeTabName = "SETTINGS"
     updateTabVisuals()
 end)
-
 InfoTabBtn.MouseButton1Click:Connect(function()
     activeTabName = "INFO"
     updateTabVisuals()
@@ -1685,9 +1678,7 @@ task.spawn(function()
                         refreshSelectionColors()
                         if eventLoopMode then
                             updateEventLoopInfoUI()
-                            StartLoopBtn.Visible = true
-                            SelectLoopTimeBox.Visible = true
-                            StopLoopBtn.Visible = false
+                            updateButtonVisibility()
                         end
                     end
                 end)
