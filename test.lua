@@ -222,7 +222,6 @@ local Details
 local ContentFrame
 local DetailsScroll
 local LoopInfoFrame
-local SelEventLabel
 local SelTimeLabel
 local ArgsLabel
 local StartLoopBtn
@@ -254,16 +253,27 @@ local function forceUpdateCanvas()
     DetailsScroll.CanvasSize = UDim2.new(0, 0, 0, textHeight)
 end
 
+local lastValidText = ""
+local isUpdatingText = false
+
+local function setDetailsText(txt)
+    if Details.Text == txt then return end
+    isUpdatingText = true
+    Details.Text = txt
+    lastValidText = txt
+    isUpdatingText = false
+    forceUpdateCanvas()
+end
+
 local function updateDetailsView()
     if not currentSelectionGUID then
-        Details.Text = ""
-        forceUpdateCanvas()
+        setDetailsText("")
         return
     end
     local found = false
     for _, d in ipairs(MainMemory) do
         if d.guid == currentSelectionGUID then
-            Details.Text = sortArgs and d.fullTextPretty or d.fullText
+            setDetailsText(sortArgs and d.fullTextPretty or d.fullText)
             found = true
             break
         end
@@ -271,13 +281,12 @@ local function updateDetailsView()
     if not found then
         for _, data in pairs(ManualBannedPaths) do
             if data.guid == currentSelectionGUID then
-                Details.Text = sortArgs and (data.fullTextPretty or data.fullText) or data.fullText
+                setDetailsText(sortArgs and (data.fullTextPretty or data.fullText) or data.fullText)
                 found = true
                 break
             end
         end
     end
-    forceUpdateCanvas()
 end
 
 local function refreshSelectionColors()
@@ -600,7 +609,24 @@ Details.TextYAlignment = Enum.TextYAlignment.Top
 Details.Text = ""
 Details.Parent = DetailsScroll
 
-Details:GetPropertyChangedSignal("Text"):Connect(forceUpdateCanvas)
+Details:GetPropertyChangedSignal("Text"):Connect(function()
+    if isUpdatingText then return end
+    local txt = Details.Text
+    if txt == "" then
+        lastValidText = ""
+        forceUpdateCanvas()
+        return
+    end
+    -- Проверка целостности структуры лога
+    if string.match(txt, "^Type: .-\n\nPath: .-\n\nArgs: .-\n\nScript:\n") then
+        lastValidText = txt
+        forceUpdateCanvas()
+    else
+        isUpdatingText = true
+        Details.Text = lastValidText
+        isUpdatingText = false
+    end
+end)
 
 -- ==================== LOOP INFO FRAME ====================
 LoopInfoFrame = Instance.new("Frame")
@@ -621,30 +647,9 @@ lifPad.PaddingLeft = UDim.new(0, 10)
 lifPad.PaddingTop = UDim.new(0, 10)
 lifPad.Parent = LoopInfoFrame
 
-SelEventLabel = Instance.new("TextLabel")
-SelEventLabel.Size = UDim2.new(1, 0, 0, 20)
-SelEventLabel.BackgroundTransparency = 1
-SelEventLabel.TextColor3 = Color3.new(1, 1, 1)
-SelEventLabel.Font = Enum.Font.Code
-SelEventLabel.TextSize = 14
-SelEventLabel.TextXAlignment = Enum.TextXAlignment.Left
-SelEventLabel.Text = "Selected event: None"
-SelEventLabel.Parent = LoopInfoFrame
-
-SelTimeLabel = Instance.new("TextLabel")
-SelTimeLabel.Size = UDim2.new(1, 0, 0, 20)
-SelTimeLabel.Position = UDim2.new(0, 0, 0, 25)
-SelTimeLabel.BackgroundTransparency = 1
-SelTimeLabel.TextColor3 = Color3.new(1, 1, 1)
-SelTimeLabel.Font = Enum.Font.Code
-SelTimeLabel.TextSize = 14
-SelTimeLabel.TextXAlignment = Enum.TextXAlignment.Left
-SelTimeLabel.Text = "Selected time: 1"
-SelTimeLabel.Parent = LoopInfoFrame
-
 ArgsLabel = Instance.new("TextLabel")
-ArgsLabel.Size = UDim2.new(1, -20, 1, -60)
-ArgsLabel.Position = UDim2.new(0, 0, 0, 50)
+ArgsLabel.Size = UDim2.new(1, -20, 1, -30)
+ArgsLabel.Position = UDim2.new(0, 0, 0, 0)
 ArgsLabel.BackgroundTransparency = 1
 ArgsLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
 ArgsLabel.Font = Enum.Font.Code
@@ -655,8 +660,18 @@ ArgsLabel.TextYAlignment = Enum.TextYAlignment.Top
 ArgsLabel.Text = "Arguments: None"
 ArgsLabel.Parent = LoopInfoFrame
 
+SelTimeLabel = Instance.new("TextLabel")
+SelTimeLabel.Size = UDim2.new(1, 0, 0, 20)
+SelTimeLabel.Position = UDim2.new(0, 0, 1, -25)
+SelTimeLabel.BackgroundTransparency = 1
+SelTimeLabel.TextColor3 = Color3.new(1, 1, 1)
+SelTimeLabel.Font = Enum.Font.Code
+SelTimeLabel.TextSize = 14
+SelTimeLabel.TextXAlignment = Enum.TextXAlignment.Left
+SelTimeLabel.Text = "Selected time: 1"
+SelTimeLabel.Parent = LoopInfoFrame
+
 -- ==================== BAN LIST & EVENT LOOP BUTTONS ====================
--- Event Loop and List moved to top
 local EventLoopBtn = Instance.new("TextButton")
 EventLoopBtn.Size = UDim2.new(0, 150, 0, 24)
 EventLoopBtn.Position = UDim2.new(0, 662, 0, 8)
@@ -686,7 +701,6 @@ local lll = Instance.new("UIListLayout")
 lll.SortOrder = Enum.SortOrder.LayoutOrder
 lll.Parent = LoopListScroll
 
--- Ban List restored to larger size and moved down
 local BanListTitle = Instance.new("TextLabel")
 BanListTitle.Size = UDim2.new(0, 150, 0, 20)
 BanListTitle.Position = UDim2.new(0, 662, 0, 130)
@@ -869,9 +883,9 @@ end
 oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
     local method = getnamecallmethod()
     
-    -- ANTI-KICK: Блокируем вызов Kick для нашего игрока
-    if (method == "Kick" or method == "kick") and self == player then
-        return nil
+    -- Улучшенный ANTI-KICK (namecall)
+    if self == player and method:lower() == "kick" then
+        return
     end
 
     local isSelf = checkcaller()
@@ -883,6 +897,11 @@ oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
 end))
 
 oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
+    -- Улучшенный ANTI-KICK (index)
+    if self == player and type(key) == "string" and key:lower() == "kick" then
+        return error("Expected ':' not '.' calling member function Kick", 2)
+    end
+
     local originalResult = oldIndex(self, key)
     if typeof(self) == "Instance" and type(key) == "string" then
         local lowerKey = key:lower()
@@ -958,8 +977,7 @@ DelBtn.MouseButton1Click:Connect(function()
             if foundInBanList then feedback(DelBtn, "UNBANNED") else feedback(DelBtn, "DELETED") end
             lastCount = -1
             currentSelectionGUID = nil
-            Details.Text = ""
-            forceUpdateCanvas()
+            setDetailsText("")
         end
     end
 end)
@@ -981,8 +999,7 @@ BlockBtn.MouseButton1Click:Connect(function()
                 MainMemory = nM
                 lastCount = -1
                 currentSelectionGUID = nil
-                Details.Text = "Banned."
-                forceUpdateCanvas()
+                setDetailsText("")
                 feedback(BlockBtn, "BANNED")
                 break
             end
@@ -1197,7 +1214,7 @@ StartLoopBtn.MouseButton1Click:Connect(function()
             guid = generateGUID(),
             name = selectedLog.name,
             path = selectedLog.path,
-            type = selectedLog.type, -- Добавлено для корректного отображения
+            type = selectedLog.type,
             instance = selectedLog.instance,
             method = selectedLog.method,
             rawArgs = selectedLog.rawArgs,
@@ -1244,7 +1261,6 @@ function updateLoopInfoFrame()
         local loop = nil
         for _, l in ipairs(ActiveLoops) do if l.guid == selectedLoopGUID then loop = l break end end
         if loop then
-            SelEventLabel.Text = "Selected event: " .. loop.name
             SelTimeLabel.Text = "Selected time: " .. tostring(loop.interval)
             
             local displayArgs = (loop.argsStr == "" or loop.argsStr == "None") and "None" or loop.argsStr
@@ -1264,19 +1280,16 @@ function updateLoopInfoFrame()
             local ev = nil
             for _, m in ipairs(MainMemory) do if m.guid == currentSelectionGUID then ev = m break end end
             if ev then
-                SelEventLabel.Text = "Selected event: " .. ev.name
                 SelTimeLabel.Text = "Selected time: " .. (LoopTimeInput.Text ~= "" and LoopTimeInput.Text or "1")
                 
                 local displayArgs = (ev.argsStr == "" or ev.argsStr == "None") and "None" or ev.argsStr
                 local scriptStr = ev.path .. ":" .. ev.method .. "(" .. ev.argsStr .. ")"
                 textContent = string.format("Type: %s\n\nPath: %s\n\nArgs: %s\n\nScript:\n%s", ev.type, ev.path, displayArgs, scriptStr)
             else
-                SelEventLabel.Text = "Selected event: None"
                 SelTimeLabel.Text = "Selected time: 1"
                 textContent = "Arguments: None"
             end
         else
-            SelEventLabel.Text = "Selected event: None"
             SelTimeLabel.Text = "Selected time: 1"
             textContent = "Arguments: None"
         end
