@@ -656,9 +656,10 @@ ArgsLabel.Text = "Arguments: None"
 ArgsLabel.Parent = LoopInfoFrame
 
 -- ==================== BAN LIST & EVENT LOOP BUTTONS ====================
+-- Event Loop and List moved to top
 local EventLoopBtn = Instance.new("TextButton")
 EventLoopBtn.Size = UDim2.new(0, 150, 0, 24)
-EventLoopBtn.Position = UDim2.new(0, 662, 0, 80)
+EventLoopBtn.Position = UDim2.new(0, 662, 0, 8)
 EventLoopBtn.BackgroundColor3 = Color3.fromRGB(200, 150, 0)
 EventLoopBtn.Text = "EVENT LOOP"
 EventLoopBtn.TextColor3 = Color3.new(1, 1, 1)
@@ -671,8 +672,8 @@ elc.CornerRadius = UDim.new(0, 4)
 elc.Parent = EventLoopBtn
 
 LoopListScroll = Instance.new("ScrollingFrame")
-LoopListScroll.Position = UDim2.new(0, 662, 0, 108)
-LoopListScroll.Size = UDim2.new(0, 150, 0, 85)
+LoopListScroll.Position = UDim2.new(0, 662, 0, 36)
+LoopListScroll.Size = UDim2.new(0, 150, 0, 84)
 LoopListScroll.BackgroundColor3 = Color3.fromRGB(30, 30, 15)
 LoopListScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
 LoopListScroll.BorderSizePixel = 0
@@ -685,9 +686,10 @@ local lll = Instance.new("UIListLayout")
 lll.SortOrder = Enum.SortOrder.LayoutOrder
 lll.Parent = LoopListScroll
 
+-- Ban List restored to larger size and moved down
 local BanListTitle = Instance.new("TextLabel")
 BanListTitle.Size = UDim2.new(0, 150, 0, 20)
-BanListTitle.Position = UDim2.new(0, 662, 0, 205)
+BanListTitle.Position = UDim2.new(0, 662, 0, 130)
 BanListTitle.BackgroundTransparency = 1
 BanListTitle.Text = "BAN LIST"
 BanListTitle.TextColor3 = Color3.fromRGB(255, 100, 100)
@@ -696,8 +698,8 @@ BanListTitle.TextSize = 14
 BanListTitle.Parent = ContentFrame
 
 RedListScroll = Instance.new("ScrollingFrame")
-RedListScroll.Position = UDim2.new(0, 662, 0, 227)
-RedListScroll.Size = UDim2.new(0, 150, 0, 138)
+RedListScroll.Position = UDim2.new(0, 662, 0, 152)
+RedListScroll.Size = UDim2.new(0, 150, 0, 213)
 RedListScroll.BackgroundColor3 = Color3.fromRGB(30, 15, 15)
 RedListScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
 RedListScroll.BorderSizePixel = 0
@@ -1161,7 +1163,6 @@ EventLoopBtn.MouseButton1Click:Connect(function()
         DetailsScroll.Visible = false
         LoopInfoFrame.Visible = true
         
-        -- Скрываем только кнопки очистки, чтобы освободить место под зеленые зоны
         ClearLogBtn.Visible = false
         ClearSelfBtn.Visible = false
 
@@ -1196,6 +1197,7 @@ StartLoopBtn.MouseButton1Click:Connect(function()
             guid = generateGUID(),
             name = selectedLog.name,
             path = selectedLog.path,
+            type = selectedLog.type, -- Добавлено для корректного отображения
             instance = selectedLog.instance,
             method = selectedLog.method,
             rawArgs = selectedLog.rawArgs,
@@ -1236,13 +1238,19 @@ StopLoopBtn.MouseButton1Click:Connect(function()
 end)
 
 function updateLoopInfoFrame()
+    local textContent = ""
+    
     if selectedLoopGUID then
         local loop = nil
         for _, l in ipairs(ActiveLoops) do if l.guid == selectedLoopGUID then loop = l break end end
         if loop then
             SelEventLabel.Text = "Selected event: " .. loop.name
             SelTimeLabel.Text = "Selected time: " .. tostring(loop.interval)
-            ArgsLabel.Text = "Path: " .. loop.path .. "\n\nArguments: " .. (loop.argsStr ~= "" and loop.argsStr or "None") .. "\n\nRuns: " .. tostring(loop.runs)
+            
+            local displayArgs = (loop.argsStr == "" or loop.argsStr == "None") and "None" or loop.argsStr
+            local scriptStr = loop.path .. ":" .. loop.method .. "(" .. loop.argsStr .. ")"
+            textContent = string.format("Type: %s\n\nPath: %s\n\nArgs: %s\n\nScript:\n%s\n\nRuns: %d", loop.type or "N/A", loop.path, displayArgs, scriptStr, loop.runs)
+            
             StartLoopBtn.Visible = false
             LoopTimeInput.Visible = false
             StopLoopBtn.Visible = true
@@ -1258,16 +1266,19 @@ function updateLoopInfoFrame()
             if ev then
                 SelEventLabel.Text = "Selected event: " .. ev.name
                 SelTimeLabel.Text = "Selected time: " .. (LoopTimeInput.Text ~= "" and LoopTimeInput.Text or "1")
-                ArgsLabel.Text = "Arguments: " .. (ev.argsStr ~= "" and ev.argsStr or "None")
+                
+                local displayArgs = (ev.argsStr == "" or ev.argsStr == "None") and "None" or ev.argsStr
+                local scriptStr = ev.path .. ":" .. ev.method .. "(" .. ev.argsStr .. ")"
+                textContent = string.format("Type: %s\n\nPath: %s\n\nArgs: %s\n\nScript:\n%s", ev.type, ev.path, displayArgs, scriptStr)
             else
                 SelEventLabel.Text = "Selected event: None"
                 SelTimeLabel.Text = "Selected time: 1"
-                ArgsLabel.Text = "Arguments: None"
+                textContent = "Arguments: None"
             end
         else
             SelEventLabel.Text = "Selected event: None"
             SelTimeLabel.Text = "Selected time: 1"
-            ArgsLabel.Text = "Arguments: None"
+            textContent = "Arguments: None"
         end
         if isEventLoopMode then
             StartLoopBtn.Visible = true
@@ -1275,6 +1286,8 @@ function updateLoopInfoFrame()
         end
         StopLoopBtn.Visible = false
     end
+    
+    ArgsLabel.Text = textContent
 end
 
 SelfBtn.MouseButton1Click:Connect(function()
@@ -1622,7 +1635,7 @@ task.spawn(function()
                             selectedLoopGUID = nil
                             updateLoopListUI()
                             updateLoopInfoFrame()
-                            refreshSelectionColors() -- Фикс: принудительное обновление цвета
+                            refreshSelectionColors()
                         else
                             currentSelectionGUID = buttonGUID
                             updateDetailsView()
