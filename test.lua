@@ -1,4 +1,4 @@
--- [[ KRALLDEN SPY v9.9.3 - FIXED KICK ERROR & EVENT LOOP ]] --
+-- [[ KRALLDEN SPY v9.9.3 - FIXED CRASH & UI ]] --
 
 local player = game:GetService("Players").LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -10,27 +10,71 @@ local CoreGui = game:GetService("CoreGui")
 
 local isMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 
--- ==================== СИСТЕМА ЗАЩИТЫ (ANTI-KICK & BYPASS) ====================
+-- ==================== ОПТИМИЗИРОВАННАЯ ЗАЩИТА (ANTI-KICK & BYPASS) ====================
 local oldNamecallHook
 local oldIndexHook
+local indexCache = setmetatable({}, {__mode = "k"}) -- Кэш для предотвращения краша
 
--- 1. Защита от детектов namecallInstance / indexInstance и кика
-oldNamecallHook = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+local function processEvent(self, method, args, isSelf)
+    if not self or typeof(self) ~= "Instance" then return end
+    local lowerM = method:lower()
+    if lowerM == "fireserver" and self:IsA("RemoteEvent") then
+        task.spawn(addLog, self, args, isSelf, "FS")
+    elseif lowerM == "fireclient" and self:IsA("RemoteEvent") then
+        task.spawn(addLog, self, args, isSelf, "FC")
+    elseif lowerM == "invokeserver" and self:IsA("RemoteFunction") then
+        task.spawn(addLog, self, args, isSelf, "IS")
+    elseif lowerM == "fire" and self:IsA("BindableEvent") then
+        if self.Parent == game then return end
+        task.spawn(addLog, self, args, isSelf, "BE")
+    end
+end
+
+oldNamecallHook = hookmetamethod(game, "__namecall", function(self, ...)
     local method = getnamecallmethod()
-    -- Блокировка кика от анти-чита
+    
+    -- Защита от кика
     if not checkcaller() and (method == "Kick" or method == "kick") and self == player then
         return nil
     end
-    return oldNamecallHook(self, ...)
-end))
 
-oldIndexHook = hookmetamethod(game, "__index", newcclosure(function(self, key)
-    -- Защита от чтения функции Kick анти-читом (возвращаем пустышку)
+    -- Оптимизация: спавним поток ТОЛЬКО если это нужный ивент, чтобы не крашить игру
+    local lowerM = string.lower(method)
+    if lowerM == "fireserver" or lowerM == "fireclient" or lowerM == "invokeserver" or lowerM == "fire" then
+        local isSelf = checkcaller()
+        local args = {...}
+        task.spawn(processEvent, self, method, args, isSelf)
+    end
+
+    return oldNamecallHook(self, ...)
+end)
+
+oldIndexHook = hookmetamethod(game, "__index", function(self, key)
+    -- Защита от кика
     if not checkcaller() and self == player and (key == "Kick" or key == "kick") then
         return function() end
     end
-    return oldIndexHook(self, key)
-end))
+
+    local originalResult = oldIndexHook(self, key)
+    
+    if typeof(self) == "Instance" and type(key) == "string" then
+        local lowerKey = string.lower(key)
+        if lowerKey == "fireserver" or lowerKey == "fireclient" or lowerKey == "invokeserver" or lowerKey == "fire" then
+            -- Используем кэш, чтобы не создавать тысячи функций и не крашить игру
+            indexCache[self] = indexCache[self] or {}
+            if not indexCache[self][key] then
+                indexCache[self][key] = function(instanceSelf, ...)
+                    local isSelf = checkcaller()
+                    local args = {...}
+                    task.spawn(processEvent, instanceSelf, key, args, isSelf)
+                    return originalResult(instanceSelf, ...)
+                end
+            end
+            return indexCache[self][key]
+        end
+    end
+    return originalResult
+end)
 
 local targetParent = (gethui and gethui()) or (CoreGui:FindFirstChild("RobloxGui")) or playerGui
 
@@ -249,6 +293,7 @@ local LoopListScroll
 local StartLoopBtn
 local SelectLoopTimeBox
 local StopLoopBtn
+local CopyArgsBtn, SortBtn, CopyScriptBtn, ClearLogBtn, ClearSelfBtn, ExecuteBtn
 
 local activeFeedbacks = {}
 local function feedback(button, tempText)
@@ -854,72 +899,6 @@ local function addLog(rem, args, isSelf, typeLabel)
     if #MainMemory > 150 then table.remove(MainMemory, 151) end
 end
 
--- ==================== HOOKS ====================
-local function processEvent(self, method, args, isSelf)
-    if not self or typeof(self) ~= "Instance" then return end
-    local lowerM = method:lower()
-    if lowerM == "fireserver" and self:IsA("RemoteEvent") then
-        task.spawn(addLog, self, args, isSelf, "FS")
-    elseif lowerM == "fireclient" and self:IsA("RemoteEvent") then
-        task.spawn(addLog, self, args, isSelf, "FC")
-    elseif lowerM == "invokeserver" and self:IsA("RemoteFunction") then
-        task.spawn(addLog, self, args, isSelf, "IS")
-    elseif lowerM == "fire" and self:IsA("BindableEvent") then
-        if self.Parent == game then return end
-        task.spawn(addLog, self, args, isSelf, "BE")
-    end
-end
-
--- Переопределяем хуки с учетом защиты (код выше)
-oldNamecallHook = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-    local method = getnamecallmethod()
-    local isSelf = checkcaller()
-    
-    if not isSelf and (method == "Kick" or method == "kick") and self == player then
-        return nil
-    end
-
-    local args = {...}
-    task.spawn(function()
-        processEvent(self, method, args, isSelf)
-    end)
-    return oldNamecallHook(self, ...)
-end))
-
-oldIndexHook = hookmetamethod(game, "__index", newcclosure(function(self, key)
-    if not checkcaller() and self == player and (key == "Kick" or key == "kick") then
-        return function() end
-    end
-
-    local originalResult = oldIndexHook(self, key)
-    if typeof(self) == "Instance" and type(key) == "string" then
-        local lowerKey = key:lower()
-        if lowerKey == "fireserver" or lowerKey == "fireclient" or lowerKey == "invokeserver" then
-            return newcclosure(function(instanceSelf, ...)
-                local isSelf = checkcaller()
-                local args = {...}
-                task.spawn(function()
-                    processEvent(instanceSelf, key, args, isSelf)
-                end)
-                return originalResult(instanceSelf, ...)
-            end)
-        elseif lowerKey == "fire" and self:IsA("BindableEvent") then
-            if self.Parent == game then
-                return originalResult
-            end
-            return newcclosure(function(instanceSelf, ...)
-                local isSelf = checkcaller()
-                local args = {...}
-                task.spawn(function()
-                    processEvent(instanceSelf, key, args, isSelf)
-                end)
-                return originalResult(instanceSelf, ...)
-            end)
-        end
-    end
-    return originalResult
-end))
-
 -- ==================== INTERACTIONS ====================
 ControlBtn.MouseButton1Click:Connect(function()
     controlMode = not controlMode
@@ -1081,7 +1060,7 @@ local function createBotBtn(text, pos, size, color, parentOverride)
     return b
 end
 
-local CopyArgsBtn = createBotBtn("COPY ARGS", UDim2.new(0, 205, 0, 256), UDim2.new(0, 95, 0, 55), Color3.fromRGB(45, 90, 45))
+CopyArgsBtn = createBotBtn("COPY ARGS", UDim2.new(0, 205, 0, 256), UDim2.new(0, 95, 0, 55), Color3.fromRGB(45, 90, 45))
 CopyArgsBtn.MouseButton1Click:Connect(function()
     local a = Details.Text:match("Args: (.-)\n\nScript")
     if a then
@@ -1090,7 +1069,7 @@ CopyArgsBtn.MouseButton1Click:Connect(function()
     end
 end)
 
-local SortBtn = createBotBtn("SORT: " .. (sortArgs and "ON" or "OFF"),
+SortBtn = createBotBtn("SORT: " .. (sortArgs and "ON" or "OFF"),
     UDim2.new(0, 305, 0, 256), UDim2.new(0, 120, 0, 55),
     sortArgs and Color3.fromRGB(0, 140, 140) or Color3.fromRGB(80, 80, 85))
 SortBtn.MouseButton1Click:Connect(function()
@@ -1101,7 +1080,7 @@ SortBtn.MouseButton1Click:Connect(function()
     saveSettings()
 end)
 
-local CopyScriptBtn = createBotBtn("COPY SCRIPT", UDim2.new(0, 205, 0, 318), nil, Color3.fromRGB(60, 60, 120))
+CopyScriptBtn = createBotBtn("COPY SCRIPT", UDim2.new(0, 205, 0, 318), nil, Color3.fromRGB(60, 60, 120))
 CopyScriptBtn.MouseButton1Click:Connect(function()
     local s = Details.Text:match("Script:\n(.*)")
     if s then
@@ -1110,7 +1089,7 @@ CopyScriptBtn.MouseButton1Click:Connect(function()
     end
 end)
 
-local ClearLogBtn = createBotBtn("CLEAR LOG", UDim2.new(0, 432, 0, 256), UDim2.new(0, 108, 0, 55), Color3.fromRGB(80, 80, 85))
+ClearLogBtn = createBotBtn("CLEAR LOG", UDim2.new(0, 432, 0, 256), UDim2.new(0, 108, 0, 55), Color3.fromRGB(80, 80, 85))
 ClearLogBtn.MouseButton1Click:Connect(function()
     local nM = {}
     for _, m in ipairs(MainMemory) do if m.isSelf then nM[#nM + 1] = m end end
@@ -1119,7 +1098,7 @@ ClearLogBtn.MouseButton1Click:Connect(function()
     feedback(ClearLogBtn, "CLEARED")
 end)
 
-local ClearSelfBtn = createBotBtn("CLEAR SELF", UDim2.new(0, 544, 0, 256), UDim2.new(0, 108, 0, 55), Color3.fromRGB(100, 80, 60))
+ClearSelfBtn = createBotBtn("CLEAR SELF", UDim2.new(0, 544, 0, 256), UDim2.new(0, 108, 0, 55), Color3.fromRGB(100, 80, 60))
 ClearSelfBtn.MouseButton1Click:Connect(function()
     local nM = {}
     for _, m in ipairs(MainMemory) do if not m.isSelf then nM[#nM + 1] = m end end
@@ -1128,7 +1107,7 @@ ClearSelfBtn.MouseButton1Click:Connect(function()
     feedback(ClearSelfBtn, "CLEARED")
 end)
 
-local ExecuteBtn = createBotBtn("EXECUTE", UDim2.new(0, 432, 0, 318), nil, Color3.fromRGB(120, 60, 60))
+ExecuteBtn = createBotBtn("EXECUTE", UDim2.new(0, 432, 0, 318), nil, Color3.fromRGB(120, 60, 60))
 ExecuteBtn.MouseButton1Click:Connect(function()
     local s = Details.Text:match("Script:\n(.*)") or Details.Text
     if s and s ~= "" then
@@ -1140,7 +1119,7 @@ ExecuteBtn.MouseButton1Click:Connect(function()
     end
 end)
 
--- Новые кнопки для Event Loop
+-- Кнопки Event Loop
 StartLoopBtn = createBotBtn("START LOOP", UDim2.new(0, 432, 0, 256), UDim2.new(0, 108, 0, 55), Color3.fromRGB(50, 150, 50))
 StartLoopBtn.Visible = false
 
