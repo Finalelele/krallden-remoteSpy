@@ -1,4 +1,4 @@
--- [[ KRALLDEN SPY v9.9.3 - FIXED CRASH & UI ]] --
+-- [[ KRALLDEN SPY v9.9.3 - FIXED activeTween INDEX ERROR ]] --
 
 local player = game:GetService("Players").LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -6,77 +6,8 @@ local TextService = game:GetService("TextService")
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 local HttpService = game:GetService("HttpService")
-local CoreGui = game:GetService("CoreGui")
 
 local isMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
-
--- ==================== ОПТИМИЗИРОВАННАЯ ЗАЩИТА (ANTI-KICK & BYPASS) ====================
-local oldNamecallHook
-local oldIndexHook
-local indexCache = setmetatable({}, {__mode = "k"}) -- Кэш для предотвращения краша
-
-local function processEvent(self, method, args, isSelf)
-    if not self or typeof(self) ~= "Instance" then return end
-    local lowerM = method:lower()
-    if lowerM == "fireserver" and self:IsA("RemoteEvent") then
-        task.spawn(addLog, self, args, isSelf, "FS")
-    elseif lowerM == "fireclient" and self:IsA("RemoteEvent") then
-        task.spawn(addLog, self, args, isSelf, "FC")
-    elseif lowerM == "invokeserver" and self:IsA("RemoteFunction") then
-        task.spawn(addLog, self, args, isSelf, "IS")
-    elseif lowerM == "fire" and self:IsA("BindableEvent") then
-        if self.Parent == game then return end
-        task.spawn(addLog, self, args, isSelf, "BE")
-    end
-end
-
-oldNamecallHook = hookmetamethod(game, "__namecall", function(self, ...)
-    local method = getnamecallmethod()
-    
-    -- Защита от кика
-    if not checkcaller() and (method == "Kick" or method == "kick") and self == player then
-        return nil
-    end
-
-    -- Оптимизация: спавним поток ТОЛЬКО если это нужный ивент, чтобы не крашить игру
-    local lowerM = string.lower(method)
-    if lowerM == "fireserver" or lowerM == "fireclient" or lowerM == "invokeserver" or lowerM == "fire" then
-        local isSelf = checkcaller()
-        local args = {...}
-        task.spawn(processEvent, self, method, args, isSelf)
-    end
-
-    return oldNamecallHook(self, ...)
-end)
-
-oldIndexHook = hookmetamethod(game, "__index", function(self, key)
-    -- Защита от кика
-    if not checkcaller() and self == player and (key == "Kick" or key == "kick") then
-        return function() end
-    end
-
-    local originalResult = oldIndexHook(self, key)
-    
-    if typeof(self) == "Instance" and type(key) == "string" then
-        local lowerKey = string.lower(key)
-        if lowerKey == "fireserver" or lowerKey == "fireclient" or lowerKey == "invokeserver" or lowerKey == "fire" then
-            -- Используем кэш, чтобы не создавать тысячи функций и не крашить игру
-            indexCache[self] = indexCache[self] or {}
-            if not indexCache[self][key] then
-                indexCache[self][key] = function(instanceSelf, ...)
-                    local isSelf = checkcaller()
-                    local args = {...}
-                    task.spawn(processEvent, instanceSelf, key, args, isSelf)
-                    return originalResult(instanceSelf, ...)
-                end
-            end
-            return indexCache[self][key]
-        end
-    end
-    return originalResult
-end)
-
-local targetParent = (gethui and gethui()) or (CoreGui:FindFirstChild("RobloxGui")) or playerGui
 
 -- ==================== FILE I/O (SAFE) ====================
 local SETTINGS_FILE = "krallden_spy_settings.json"
@@ -135,7 +66,7 @@ end
 if playerGui:FindFirstChild("KralldenSpyUI") then
     playerGui.KralldenSpyUI:Destroy()
 end
-for _, gui in ipairs(CoreGui:GetChildren()) do
+for _, gui in ipairs(game.CoreGui:GetChildren()) do
     pcall(function()
         if gui.Name == "KralldenSpyUI" then
             gui:Destroy()
@@ -145,6 +76,7 @@ for _, gui in ipairs(CoreGui:GetChildren()) do
     end)
 end
 
+local targetParent = (gethui and gethui()) or (game:GetService("CoreGui"):FindFirstChild("RobloxGui")) or playerGui
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "KralldenSpyUI"
 ScreenGui.ResetOnSpawn = false
@@ -177,7 +109,8 @@ local uiScale = Instance.new("UIScale")
 uiScale.Name = "AutoScale"
 uiScale.Parent = Main
 
-local scaleModes = {1, 0.75, 0.5}
+-- Настройки масштабирования
+local scaleModes = {1, 0.75, 0.5} -- 100%, 75%, 50%
 local scaleIdx = isMobile and 2 or 1
 uiScale.Scale = scaleModes[scaleIdx]
 
@@ -186,6 +119,7 @@ local activeMainTween = nil
 local function setMainSizeKeepRight(newW, newH, animate, onDone)
     local s = uiScale.Scale or 1
     if s <= 0 then s = 1 end
+
     local parent = Main.Parent
     if not parent then return end
     local parentW = parent.AbsoluteSize.X
@@ -272,28 +206,28 @@ local lastCount = 0
 local lastRedCount = 0
 local isMin = false
 
-local eventLoopMode = false
-local activeLoops = {}
-local currentLoopGUID = nil
+-- Event Loop State
+local isEventLoopMode = false
+local ActiveLoops = {}
+local selectedLoopGUID = nil
 
 local function generateGUID()
     return tostring(tick()) .. "-" .. tostring(math.random(1, 100000))
 end
 
 local RedListScroll
+local LoopListScroll
 local Scroll
 local Details
 local ContentFrame
 local DetailsScroll
-local EventLoopInfoFrame
-local loopSelEventLabel
-local loopSelTimeLabel
-local loopSelArgsLabel
-local LoopListScroll
+local LoopInfoFrame
+local SelEventLabel
+local SelTimeLabel
+local ArgsLabel
 local StartLoopBtn
-local SelectLoopTimeBox
+local LoopTimeInput
 local StopLoopBtn
-local CopyArgsBtn, SortBtn, CopyScriptBtn, ClearLogBtn, ClearSelfBtn, ExecuteBtn
 
 local activeFeedbacks = {}
 local function feedback(button, tempText)
@@ -434,13 +368,31 @@ local function updateRedListUI()
         b:SetAttribute("Path", path)
         b.MouseButton1Click:Connect(function()
             currentSelectionGUID = data.guid
-            currentLoopGUID = nil
             updateDetailsView()
             refreshSelectionColors()
-            if eventLoopMode then
-                updateEventLoopInfoUI()
-                updateButtonVisibility()
-            end
+        end)
+    end
+end
+
+local function updateLoopListUI()
+    if not LoopListScroll then return end
+    for _, v in pairs(LoopListScroll:GetChildren()) do
+        if v:IsA("TextButton") then v:Destroy() end
+    end
+    for _, loop in ipairs(ActiveLoops) do
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(1, -6, 0, 25)
+        b.BackgroundColor3 = (selectedLoopGUID == loop.guid) and Color3.fromRGB(200, 150, 0) or Color3.fromRGB(80, 60, 0)
+        b.TextColor3 = Color3.new(1, 1, 1)
+        b.Font = Enum.Font.SourceSansBold
+        b.TextSize = 10
+        b.BorderSizePixel = 0
+        b.ClipsDescendants = true
+        b.Text = " [L] " .. loop.name
+        b.Parent = LoopListScroll
+        b.MouseButton1Click:Connect(function()
+            selectedLoopGUID = loop.guid
+            updateLoopListUI()
         end)
     end
 end
@@ -650,99 +602,92 @@ Details.Parent = DetailsScroll
 
 Details:GetPropertyChangedSignal("Text"):Connect(forceUpdateCanvas)
 
--- ==================== EVENT LOOP PANEL ====================
-EventLoopInfoFrame = Instance.new("ScrollingFrame")
-EventLoopInfoFrame.Name = "EventLoopInfoFrame"
-EventLoopInfoFrame.Position = UDim2.new(0, 205, 0, 8)
-EventLoopInfoFrame.Size = UDim2.new(0, 448, 0, 240)
-EventLoopInfoFrame.BackgroundColor3 = Color3.fromRGB(10, 10, 12)
-EventLoopInfoFrame.BorderSizePixel = 0
-EventLoopInfoFrame.ScrollBarThickness = 6
-EventLoopInfoFrame.Visible = false
-EventLoopInfoFrame.Parent = ContentFrame
+-- ==================== LOOP INFO FRAME ====================
+LoopInfoFrame = Instance.new("Frame")
+LoopInfoFrame.Name = "LoopInfoFrame"
+LoopInfoFrame.Position = UDim2.new(0, 205, 0, 8)
+LoopInfoFrame.Size = UDim2.new(0, 448, 0, 240)
+LoopInfoFrame.BackgroundColor3 = Color3.fromRGB(10, 10, 12)
+LoopInfoFrame.BorderSizePixel = 0
+LoopInfoFrame.Visible = false
+LoopInfoFrame.Parent = ContentFrame
 
-local eliCorner = Instance.new("UICorner")
-eliCorner.CornerRadius = UDim.new(0, 4)
-eliCorner.Parent = EventLoopInfoFrame
+local lifc = Instance.new("UICorner")
+lifc.CornerRadius = UDim.new(0, 4)
+lifc.Parent = LoopInfoFrame
 
-local eliPad = Instance.new("UIPadding")
-eliPad.PaddingLeft = UDim.new(0, 10)
-eliPad.PaddingRight = UDim.new(0, 10)
-eliPad.PaddingTop = UDim.new(0, 10)
-eliPad.PaddingBottom = UDim.new(0, 10)
-eliPad.Parent = EventLoopInfoFrame
+local lifPad = Instance.new("UIPadding")
+lifPad.PaddingLeft = UDim.new(0, 10)
+lifPad.PaddingTop = UDim.new(0, 10)
+lifPad.Parent = LoopInfoFrame
 
-loopSelEventLabel = Instance.new("TextLabel")
-loopSelEventLabel.Size = UDim2.new(1, 0, 0, 20)
-loopSelEventLabel.BackgroundTransparency = 1
-loopSelEventLabel.Text = "Selected event:"
-loopSelEventLabel.TextColor3 = Color3.new(1, 1, 1)
-loopSelEventLabel.Font = Enum.Font.Code
-loopSelEventLabel.TextSize = 14
-loopSelEventLabel.TextXAlignment = Enum.TextXAlignment.Left
-loopSelEventLabel.Parent = EventLoopInfoFrame
+SelEventLabel = Instance.new("TextLabel")
+SelEventLabel.Size = UDim2.new(1, 0, 0, 20)
+SelEventLabel.BackgroundTransparency = 1
+SelEventLabel.TextColor3 = Color3.new(1, 1, 1)
+SelEventLabel.Font = Enum.Font.Code
+SelEventLabel.TextSize = 14
+SelEventLabel.TextXAlignment = Enum.TextXAlignment.Left
+SelEventLabel.Text = "Selected event: None"
+SelEventLabel.Parent = LoopInfoFrame
 
-loopSelTimeLabel = Instance.new("TextLabel")
-loopSelTimeLabel.Size = UDim2.new(1, 0, 0, 20)
-loopSelTimeLabel.Position = UDim2.new(0, 0, 0, 25)
-loopSelTimeLabel.BackgroundTransparency = 1
-loopSelTimeLabel.Text = "Selected time: 1"
-loopSelTimeLabel.TextColor3 = Color3.new(1, 1, 1)
-loopSelTimeLabel.Font = Enum.Font.Code
-loopSelTimeLabel.TextSize = 14
-loopSelTimeLabel.TextXAlignment = Enum.TextXAlignment.Left
-loopSelTimeLabel.Parent = EventLoopInfoFrame
+SelTimeLabel = Instance.new("TextLabel")
+SelTimeLabel.Size = UDim2.new(1, 0, 0, 20)
+SelTimeLabel.Position = UDim2.new(0, 0, 0, 25)
+SelTimeLabel.BackgroundTransparency = 1
+SelTimeLabel.TextColor3 = Color3.new(1, 1, 1)
+SelTimeLabel.Font = Enum.Font.Code
+SelTimeLabel.TextSize = 14
+SelTimeLabel.TextXAlignment = Enum.TextXAlignment.Left
+SelTimeLabel.Text = "Selected time: 1"
+SelTimeLabel.Parent = LoopInfoFrame
 
-loopSelArgsLabel = Instance.new("TextLabel")
-loopSelArgsLabel.Size = UDim2.new(1, 0, 1, -50)
-loopSelArgsLabel.Position = UDim2.new(0, 0, 0, 50)
-loopSelArgsLabel.BackgroundTransparency = 1
-loopSelArgsLabel.Text = "Arguments:"
-loopSelArgsLabel.TextColor3 = Color3.new(1, 1, 1)
-loopSelArgsLabel.Font = Enum.Font.Code
-loopSelArgsLabel.TextSize = 13
-loopSelArgsLabel.TextXAlignment = Enum.TextXAlignment.Left
-loopSelArgsLabel.TextYAlignment = Enum.TextYAlignment.Top
-loopSelArgsLabel.TextWrapped = true
-loopSelArgsLabel.Parent = EventLoopInfoFrame
+ArgsLabel = Instance.new("TextLabel")
+ArgsLabel.Size = UDim2.new(1, -20, 1, -60)
+ArgsLabel.Position = UDim2.new(0, 0, 0, 50)
+ArgsLabel.BackgroundTransparency = 1
+ArgsLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+ArgsLabel.Font = Enum.Font.Code
+ArgsLabel.TextSize = 13
+ArgsLabel.TextWrapped = true
+ArgsLabel.TextXAlignment = Enum.TextXAlignment.Left
+ArgsLabel.TextYAlignment = Enum.TextYAlignment.Top
+ArgsLabel.Text = "Arguments: None"
+ArgsLabel.Parent = LoopInfoFrame
 
--- ==================== RIGHT PANEL (LOOP & BAN LIST) ====================
+-- ==================== BAN LIST & EVENT LOOP BUTTONS ====================
 local EventLoopBtn = Instance.new("TextButton")
-EventLoopBtn.Name = "EventLoopBtn"
-EventLoopBtn.Size = UDim2.new(0, 150, 0, 25)
-EventLoopBtn.Position = UDim2.new(0, 662, 0, 85) 
-EventLoopBtn.BackgroundColor3 = Color3.fromRGB(150, 130, 30)
+EventLoopBtn.Size = UDim2.new(0, 150, 0, 24)
+EventLoopBtn.Position = UDim2.new(0, 662, 0, 90)
+EventLoopBtn.BackgroundColor3 = Color3.fromRGB(200, 150, 0)
 EventLoopBtn.Text = "EVENT LOOP"
 EventLoopBtn.TextColor3 = Color3.new(1, 1, 1)
 EventLoopBtn.Font = Enum.Font.SourceSansBold
 EventLoopBtn.TextSize = 12
 EventLoopBtn.BorderSizePixel = 0
 EventLoopBtn.Parent = ContentFrame
-
-local elbCorner = Instance.new("UICorner")
-elbCorner.CornerRadius = UDim.new(0, 4)
-elbCorner.Parent = EventLoopBtn
+local elc = Instance.new("UICorner")
+elc.CornerRadius = UDim.new(0, 4)
+elc.Parent = EventLoopBtn
 
 LoopListScroll = Instance.new("ScrollingFrame")
-LoopListScroll.Position = UDim2.new(0, 662, 0, 115) 
+LoopListScroll.Position = UDim2.new(0, 662, 0, 118)
 LoopListScroll.Size = UDim2.new(0, 150, 0, 100)
 LoopListScroll.BackgroundColor3 = Color3.fromRGB(30, 30, 15)
 LoopListScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
 LoopListScroll.BorderSizePixel = 0
 LoopListScroll.ScrollBarThickness = 4
 LoopListScroll.Parent = ContentFrame
-
-local llCorner = Instance.new("UICorner")
-llCorner.CornerRadius = UDim.new(0, 4)
-llCorner.Parent = LoopListScroll
-
-local LoopListLayout = Instance.new("UIListLayout")
-LoopListLayout.SortOrder = Enum.SortOrder.LayoutOrder
-LoopListLayout.Parent = LoopListScroll
+local llc = Instance.new("UICorner")
+llc.CornerRadius = UDim.new(0, 4)
+llc.Parent = LoopListScroll
+local lll = Instance.new("UIListLayout")
+lll.SortOrder = Enum.SortOrder.LayoutOrder
+lll.Parent = LoopListScroll
 
 local BanListTitle = Instance.new("TextLabel")
 BanListTitle.Size = UDim2.new(0, 150, 0, 20)
-BanListTitle.Position = UDim2.new(0, 662, 0, 225) 
+BanListTitle.Position = UDim2.new(0, 662, 0, 225)
 BanListTitle.BackgroundTransparency = 1
 BanListTitle.Text = "BAN LIST"
 BanListTitle.TextColor3 = Color3.fromRGB(255, 100, 100)
@@ -751,8 +696,8 @@ BanListTitle.TextSize = 14
 BanListTitle.Parent = ContentFrame
 
 RedListScroll = Instance.new("ScrollingFrame")
-RedListScroll.Position = UDim2.new(0, 662, 0, 245) 
-RedListScroll.Size = UDim2.new(0, 150, 0, 225)
+RedListScroll.Position = UDim2.new(0, 662, 0, 247)
+RedListScroll.Size = UDim2.new(0, 150, 0, 118)
 RedListScroll.BackgroundColor3 = Color3.fromRGB(30, 15, 15)
 RedListScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
 RedListScroll.BorderSizePixel = 0
@@ -893,11 +838,77 @@ local function addLog(rem, args, isSelf, typeLabel)
 
     local newLog = {
         guid = generateGUID(), name = tostring(rem.Name), type = typeLabel, isSelf = isSelf,
-        fullText = logDetails, fullTextPretty = logDetailsPretty, path = eventPath, argsStr = finalArgsStr
+        fullText = logDetails, fullTextPretty = logDetailsPretty, path = eventPath, argsStr = finalArgsStr,
+        instance = rem, method = methodName, rawArgs = args -- Для EVENT LOOP
     }
     table.insert(MainMemory, 1, newLog)
     if #MainMemory > 150 then table.remove(MainMemory, 151) end
 end
+
+-- ==================== HOOKS ====================
+local oldNamecall
+local oldIndex
+
+local function processEvent(self, method, args, isSelf)
+    if not self or typeof(self) ~= "Instance" then return end
+    local lowerM = method:lower()
+    if lowerM == "fireserver" and self:IsA("RemoteEvent") then
+        task.spawn(addLog, self, args, isSelf, "FS")
+    elseif lowerM == "fireclient" and self:IsA("RemoteEvent") then
+        task.spawn(addLog, self, args, isSelf, "FC")
+    elseif lowerM == "invokeserver" and self:IsA("RemoteFunction") then
+        task.spawn(addLog, self, args, isSelf, "IS")
+    elseif lowerM == "fire" and self:IsA("BindableEvent") then
+        if self.Parent == game then return end
+        task.spawn(addLog, self, args, isSelf, "BE")
+    end
+end
+
+oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+    local method = getnamecallmethod()
+    
+    -- ANTI-KICK: Блокируем вызов Kick для нашего игрока
+    if (method == "Kick" or method == "kick") and self == player then
+        return nil
+    end
+
+    local isSelf = checkcaller()
+    local args = {...}
+    task.spawn(function()
+        processEvent(self, method, args, isSelf)
+    end)
+    return oldNamecall(self, ...)
+end))
+
+oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
+    local originalResult = oldIndex(self, key)
+    if typeof(self) == "Instance" and type(key) == "string" then
+        local lowerKey = key:lower()
+        if lowerKey == "fireserver" or lowerKey == "fireclient" or lowerKey == "invokeserver" then
+            return newcclosure(function(instanceSelf, ...)
+                local isSelf = checkcaller()
+                local args = {...}
+                task.spawn(function()
+                    processEvent(instanceSelf, key, args, isSelf)
+                end)
+                return originalResult(instanceSelf, ...)
+            end)
+        elseif lowerKey == "fire" and self:IsA("BindableEvent") then
+            if self.Parent == game then
+                return originalResult
+            end
+            return newcclosure(function(instanceSelf, ...)
+                local isSelf = checkcaller()
+                local args = {...}
+                task.spawn(function()
+                    processEvent(instanceSelf, key, args, isSelf)
+                end)
+                return originalResult(instanceSelf, ...)
+            end)
+        end
+    end
+    return originalResult
+end))
 
 -- ==================== INTERACTIONS ====================
 ControlBtn.MouseButton1Click:Connect(function()
@@ -1060,7 +1071,7 @@ local function createBotBtn(text, pos, size, color, parentOverride)
     return b
 end
 
-CopyArgsBtn = createBotBtn("COPY ARGS", UDim2.new(0, 205, 0, 256), UDim2.new(0, 95, 0, 55), Color3.fromRGB(45, 90, 45))
+local CopyArgsBtn = createBotBtn("COPY ARGS", UDim2.new(0, 205, 0, 256), UDim2.new(0, 95, 0, 55), Color3.fromRGB(45, 90, 45))
 CopyArgsBtn.MouseButton1Click:Connect(function()
     local a = Details.Text:match("Args: (.-)\n\nScript")
     if a then
@@ -1069,7 +1080,7 @@ CopyArgsBtn.MouseButton1Click:Connect(function()
     end
 end)
 
-SortBtn = createBotBtn("SORT: " .. (sortArgs and "ON" or "OFF"),
+local SortBtn = createBotBtn("SORT: " .. (sortArgs and "ON" or "OFF"),
     UDim2.new(0, 305, 0, 256), UDim2.new(0, 120, 0, 55),
     sortArgs and Color3.fromRGB(0, 140, 140) or Color3.fromRGB(80, 80, 85))
 SortBtn.MouseButton1Click:Connect(function()
@@ -1080,7 +1091,7 @@ SortBtn.MouseButton1Click:Connect(function()
     saveSettings()
 end)
 
-CopyScriptBtn = createBotBtn("COPY SCRIPT", UDim2.new(0, 205, 0, 318), nil, Color3.fromRGB(60, 60, 120))
+local CopyScriptBtn = createBotBtn("COPY SCRIPT", UDim2.new(0, 205, 0, 318), nil, Color3.fromRGB(60, 60, 120))
 CopyScriptBtn.MouseButton1Click:Connect(function()
     local s = Details.Text:match("Script:\n(.*)")
     if s then
@@ -1089,7 +1100,7 @@ CopyScriptBtn.MouseButton1Click:Connect(function()
     end
 end)
 
-ClearLogBtn = createBotBtn("CLEAR LOG", UDim2.new(0, 432, 0, 256), UDim2.new(0, 108, 0, 55), Color3.fromRGB(80, 80, 85))
+local ClearLogBtn = createBotBtn("CLEAR LOG", UDim2.new(0, 432, 0, 256), UDim2.new(0, 108, 0, 55), Color3.fromRGB(80, 80, 85))
 ClearLogBtn.MouseButton1Click:Connect(function()
     local nM = {}
     for _, m in ipairs(MainMemory) do if m.isSelf then nM[#nM + 1] = m end end
@@ -1098,7 +1109,7 @@ ClearLogBtn.MouseButton1Click:Connect(function()
     feedback(ClearLogBtn, "CLEARED")
 end)
 
-ClearSelfBtn = createBotBtn("CLEAR SELF", UDim2.new(0, 544, 0, 256), UDim2.new(0, 108, 0, 55), Color3.fromRGB(100, 80, 60))
+local ClearSelfBtn = createBotBtn("CLEAR SELF", UDim2.new(0, 544, 0, 256), UDim2.new(0, 108, 0, 55), Color3.fromRGB(100, 80, 60))
 ClearSelfBtn.MouseButton1Click:Connect(function()
     local nM = {}
     for _, m in ipairs(MainMemory) do if not m.isSelf then nM[#nM + 1] = m end end
@@ -1107,7 +1118,7 @@ ClearSelfBtn.MouseButton1Click:Connect(function()
     feedback(ClearSelfBtn, "CLEARED")
 end)
 
-ExecuteBtn = createBotBtn("EXECUTE", UDim2.new(0, 432, 0, 318), nil, Color3.fromRGB(120, 60, 60))
+local ExecuteBtn = createBotBtn("EXECUTE", UDim2.new(0, 432, 0, 318), nil, Color3.fromRGB(120, 60, 60))
 ExecuteBtn.MouseButton1Click:Connect(function()
     local s = Details.Text:match("Script:\n(.*)") or Details.Text
     if s and s ~= "" then
@@ -1119,28 +1130,156 @@ ExecuteBtn.MouseButton1Click:Connect(function()
     end
 end)
 
--- Кнопки Event Loop
-StartLoopBtn = createBotBtn("START LOOP", UDim2.new(0, 432, 0, 256), UDim2.new(0, 108, 0, 55), Color3.fromRGB(50, 150, 50))
+-- Event Loop Buttons
+StartLoopBtn = createBotBtn("START LOOP", UDim2.new(0, 432, 0, 256), UDim2.new(0, 108, 0, 55), Color3.fromRGB(150, 150, 0))
 StartLoopBtn.Visible = false
 
-SelectLoopTimeBox = Instance.new("TextBox")
-SelectLoopTimeBox.Size = UDim2.new(0, 108, 0, 55)
-SelectLoopTimeBox.Position = UDim2.new(0, 544, 0, 256)
-SelectLoopTimeBox.BackgroundColor3 = Color3.fromRGB(50, 50, 60)
-SelectLoopTimeBox.Text = "1"
-SelectLoopTimeBox.PlaceholderText = "Select loop time"
-SelectLoopTimeBox.TextColor3 = Color3.new(1, 1, 1)
-SelectLoopTimeBox.Font = Enum.Font.SourceSansBold
-SelectLoopTimeBox.TextSize = 14
-SelectLoopTimeBox.BorderSizePixel = 0
-SelectLoopTimeBox.Visible = false
-SelectLoopTimeBox.Parent = ContentFrame
-local sltCorner = Instance.new("UICorner")
-sltCorner.CornerRadius = UDim.new(0, 4)
-sltCorner.Parent = SelectLoopTimeBox
+LoopTimeInput = Instance.new("TextBox")
+LoopTimeInput.Size = UDim2.new(0, 108, 0, 55)
+LoopTimeInput.Position = UDim2.new(0, 544, 0, 256)
+LoopTimeInput.BackgroundColor3 = Color3.fromRGB(40, 40, 45)
+LoopTimeInput.TextColor3 = Color3.new(1, 1, 1)
+LoopTimeInput.Font = Enum.Font.SourceSansBold
+LoopTimeInput.TextSize = 14
+LoopTimeInput.PlaceholderText = "Select loop time"
+LoopTimeInput.Text = "1"
+LoopTimeInput.BorderSizePixel = 0
+LoopTimeInput.Visible = false
+LoopTimeInput.Parent = ContentFrame
+local ltic = Instance.new("UICorner")
+ltic.CornerRadius = UDim.new(0, 4)
+ltic.Parent = LoopTimeInput
 
-StopLoopBtn = createBotBtn("STOP LOOP", UDim2.new(0, 432, 0, 256), UDim2.new(0, 220, 0, 55), Color3.fromRGB(180, 50, 50))
+StopLoopBtn = createBotBtn("STOP LOOP", UDim2.new(0, 205, 0, 256), UDim2.new(0, 448, 0, 120), Color3.fromRGB(150, 50, 50))
 StopLoopBtn.Visible = false
+
+-- ==================== EVENT LOOP LOGIC ====================
+EventLoopBtn.MouseButton1Click:Connect(function()
+    isEventLoopMode = not isEventLoopMode
+    if isEventLoopMode then
+        EventLoopBtn.BackgroundColor3 = Color3.fromRGB(255, 200, 0)
+        DetailsScroll.Visible = false
+        LoopInfoFrame.Visible = true
+        
+        CopyArgsBtn.Visible = false
+        SortBtn.Visible = false
+        CopyScriptBtn.Visible = false
+        ExecuteBtn.Visible = false
+        ClearLogBtn.Visible = false
+        ClearSelfBtn.Visible = false
+
+        StartLoopBtn.Visible = true
+        LoopTimeInput.Visible = true
+        StopLoopBtn.Visible = false
+    else
+        EventLoopBtn.BackgroundColor3 = Color3.fromRGB(200, 150, 0)
+        DetailsScroll.Visible = true
+        LoopInfoFrame.Visible = false
+        
+        CopyArgsBtn.Visible = true
+        SortBtn.Visible = true
+        CopyScriptBtn.Visible = true
+        ExecuteBtn.Visible = true
+        ClearLogBtn.Visible = true
+        ClearSelfBtn.Visible = true
+
+        StartLoopBtn.Visible = false
+        LoopTimeInput.Visible = false
+        StopLoopBtn.Visible = false
+        selectedLoopGUID = nil
+    end
+    updateLoopListUI()
+end)
+
+StartLoopBtn.MouseButton1Click:Connect(function()
+    local timeVal = tonumber(LoopTimeInput.Text) or 1
+    local selectedLog = nil
+    for _, m in ipairs(MainMemory) do
+        if m.guid == currentSelectionGUID then selectedLog = m break end
+    end
+    if selectedLog then
+        local loopObj = {
+            guid = generateGUID(),
+            name = selectedLog.name,
+            path = selectedLog.path,
+            instance = selectedLog.instance,
+            method = selectedLog.method,
+            rawArgs = selectedLog.rawArgs,
+            argsStr = selectedLog.argsStr,
+            interval = timeVal,
+            runs = 0,
+            running = true
+        }
+        table.insert(ActiveLoops, loopObj)
+        task.spawn(function()
+            while loopObj.running do
+                pcall(function()
+                    loopObj.instance[loopObj.method](loopObj.instance, table.unpack(loopObj.rawArgs))
+                end)
+                loopObj.runs = loopObj.runs + 1
+                task.wait(loopObj.interval)
+            end
+        end)
+        feedback(StartLoopBtn, "STARTED")
+        updateLoopListUI()
+    end
+end)
+
+StopLoopBtn.MouseButton1Click:Connect(function()
+    if selectedLoopGUID then
+        for i, loop in ipairs(ActiveLoops) do
+            if loop.guid == selectedLoopGUID then
+                loop.running = false
+                table.remove(ActiveLoops, i)
+                break
+            end
+        end
+        selectedLoopGUID = nil
+        feedback(StopLoopBtn, "STOPPED")
+        updateLoopListUI()
+        updateLoopInfoFrame()
+    end
+end)
+
+function updateLoopInfoFrame()
+    if selectedLoopGUID then
+        local loop = nil
+        for _, l in ipairs(ActiveLoops) do if l.guid == selectedLoopGUID then loop = l break end end
+        if loop then
+            SelEventLabel.Text = "Selected event: " .. loop.name
+            SelTimeLabel.Text = "Selected time: " .. tostring(loop.interval)
+            ArgsLabel.Text = "Path: " .. loop.path .. "\n\nArguments: " .. loop.argsStr .. "\n\nRuns: " .. tostring(loop.runs)
+            StartLoopBtn.Visible = false
+            LoopTimeInput.Visible = false
+            StopLoopBtn.Visible = true
+        else
+            selectedLoopGUID = nil
+        end
+    end
+    
+    if not selectedLoopGUID then
+        if currentSelectionGUID then
+            local ev = nil
+            for _, m in ipairs(MainMemory) do if m.guid == currentSelectionGUID then ev = m break end end
+            if ev then
+                SelEventLabel.Text = "Selected event: " .. ev.name
+                SelTimeLabel.Text = "Selected time: " .. (LoopTimeInput.Text ~= "" and LoopTimeInput.Text or "1")
+                ArgsLabel.Text = "Arguments: " .. ev.argsStr
+            else
+                SelEventLabel.Text = "Selected event: None"
+                SelTimeLabel.Text = "Selected time: 1"
+                ArgsLabel.Text = "Arguments: None"
+            end
+        else
+            SelEventLabel.Text = "Selected event: None"
+            SelTimeLabel.Text = "Selected time: 1"
+            ArgsLabel.Text = "Arguments: None"
+        end
+        StartLoopBtn.Visible = true
+        LoopTimeInput.Visible = true
+        StopLoopBtn.Visible = false
+    end
+end
 
 SelfBtn.MouseButton1Click:Connect(function()
     selfMode = not selfMode
@@ -1155,179 +1294,6 @@ AntiSpamBtn.MouseButton1Click:Connect(function()
     AntiSpamBtn.Text = "ANTI-SPAM: " .. (antiSpam and "ON" or "OFF")
     AntiSpamBtn.BackgroundColor3 = antiSpam and Color3.fromRGB(180, 150, 40) or Color3.fromRGB(80, 80, 85)
     saveSettings()
-end)
-
--- ==================== EVENT LOOP LOGIC ====================
-local function updateLoopListUI()
-    for _, v in pairs(LoopListScroll:GetChildren()) do
-        if v:IsA("TextButton") then v:Destroy() end
-    end
-    for guid, data in pairs(activeLoops) do
-        local b = Instance.new("TextButton")
-        b.Size = UDim2.new(1, -6, 0, 25)
-        b.BackgroundColor3 = (currentLoopGUID == guid) and Color3.fromRGB(200, 180, 50) or Color3.fromRGB(80, 70, 20)
-        b.TextColor3 = Color3.new(1, 1, 1)
-        b.Font = Enum.Font.SourceSansBold
-        b.TextSize = 10
-        b.BorderSizePixel = 0
-        b.ClipsDescendants = true
-        b.Text = " [L] " .. data.name
-        b.Parent = LoopListScroll
-        
-        b.MouseButton1Click:Connect(function()
-            currentLoopGUID = guid
-            updateLoopListUI()
-            updateEventLoopInfoUI()
-            updateButtonVisibility()
-        end)
-    end
-end
-
-local function updateEventLoopInfoUI()
-    if not eventLoopMode then return end
-    if currentLoopGUID and activeLoops[currentLoopGUID] then
-        local loop = activeLoops[currentLoopGUID]
-        loopSelEventLabel.Text = "Selected event: " .. loop.name
-        loopSelTimeLabel.Text = "Selected time: " .. tostring(loop.interval) .. "s | Runs: " .. tostring(loop.count)
-        loopSelArgsLabel.Text = "Path: " .. loop.path .. "\n\nArguments:\n" .. loop.argsStr
-    elseif currentSelectionGUID then
-        local found = false
-        for _, d in ipairs(MainMemory) do
-            if d.guid == currentSelectionGUID then
-                loopSelEventLabel.Text = "Selected event: " .. d.name
-                loopSelTimeLabel.Text = "Selected time: 1"
-                loopSelArgsLabel.Text = "Path: " .. d.path .. "\n\nArguments:\n" .. d.argsStr
-                found = true
-                break
-            end
-        end
-        if not found then
-            loopSelEventLabel.Text = "Selected event: None"
-            loopSelTimeLabel.Text = "Selected time: 1"
-            loopSelArgsLabel.Text = "Arguments:"
-        end
-    else
-        loopSelEventLabel.Text = "Selected event: None"
-        loopSelTimeLabel.Text = "Selected time: 1"
-        loopSelArgsLabel.Text = "Arguments:"
-    end
-end
-
--- Централизованное управление видимостью кнопок
-function updateButtonVisibility()
-    if activeTabName ~= "LOG" then
-        DetailsScroll.Visible = false
-        EventLoopInfoFrame.Visible = false
-        ClearLogBtn.Visible = false
-        ClearSelfBtn.Visible = false
-        StartLoopBtn.Visible = false
-        SelectLoopTimeBox.Visible = false
-        StopLoopBtn.Visible = false
-        return
-    end
-
-    if eventLoopMode then
-        DetailsScroll.Visible = false
-        EventLoopInfoFrame.Visible = true
-        ClearLogBtn.Visible = false
-        ClearSelfBtn.Visible = false
-        if currentLoopGUID and activeLoops[currentLoopGUID] then
-            StartLoopBtn.Visible = false
-            SelectLoopTimeBox.Visible = false
-            StopLoopBtn.Visible = true
-        else
-            StartLoopBtn.Visible = true
-            SelectLoopTimeBox.Visible = true
-            StopLoopBtn.Visible = false
-        end
-    else
-        DetailsScroll.Visible = true
-        EventLoopInfoFrame.Visible = false
-        ClearLogBtn.Visible = true
-        ClearSelfBtn.Visible = true
-        StartLoopBtn.Visible = false
-        SelectLoopTimeBox.Visible = false
-        StopLoopBtn.Visible = false
-    end
-end
-
-EventLoopBtn.MouseButton1Click:Connect(function()
-    eventLoopMode = not eventLoopMode
-    if eventLoopMode then
-        EventLoopBtn.BackgroundColor3 = Color3.fromRGB(255, 200, 50)
-        currentLoopGUID = nil
-        updateEventLoopInfoUI()
-        updateLoopListUI()
-    else
-        EventLoopBtn.BackgroundColor3 = Color3.fromRGB(150, 130, 30)
-    end
-    updateButtonVisibility()
-end)
-
-StartLoopBtn.MouseButton1Click:Connect(function()
-    if not currentSelectionGUID then return end
-    local targetData = nil
-    for _, d in ipairs(MainMemory) do
-        if d.guid == currentSelectionGUID then
-            targetData = d
-            break
-        end
-    end
-    if not targetData then return end
-    
-    local timeVal = tonumber(SelectLoopTimeBox.Text)
-    if not timeVal or timeVal <= 0 then
-        feedback(StartLoopBtn, "INVALID TIME!")
-        return
-    end
-
-    local scriptStr = targetData.fullText:match("Script:\n(.*)") or ""
-    if scriptStr == "" then return end
-
-    local guid = generateGUID()
-    local loopData = {
-        guid = guid,
-        name = targetData.name,
-        path = targetData.path,
-        argsStr = targetData.argsStr,
-        interval = timeVal,
-        count = 0,
-        running = true
-    }
-    activeLoops[guid] = loopData
-
-    task.spawn(function()
-        while loopData.running do
-            task.wait(loopData.interval)
-            if not loopData.running then break end
-            local func = loadstring(scriptStr)
-            if func then
-                pcall(func)
-                loopData.count = loopData.count + 1
-                if currentLoopGUID == guid and eventLoopMode then
-                    updateEventLoopInfoUI()
-                end
-            end
-        end
-    end)
-
-    updateLoopListUI()
-    currentLoopGUID = guid
-    updateEventLoopInfoUI()
-    updateButtonVisibility()
-    feedback(StartLoopBtn, "STARTED!")
-end)
-
-StopLoopBtn.MouseButton1Click:Connect(function()
-    if currentLoopGUID and activeLoops[currentLoopGUID] then
-        activeLoops[currentLoopGUID].running = false
-        activeLoops[currentLoopGUID] = nil
-        currentLoopGUID = nil
-        updateLoopListUI()
-        updateEventLoopInfoUI()
-        updateButtonVisibility()
-        feedback(StopLoopBtn, "STOPPED!")
-    end
 end)
 
 -- ==================== SETTINGS PANEL ====================
@@ -1472,6 +1438,7 @@ createToggleRow("SAVE SETTINGS", saveSettingsEnabled, Color3.fromRGB(200, 100, 2
     return saveSettingsEnabled
 end, 6)
 
+
 -- ==================== INFO PANEL ====================
 local InfoPanel = Instance.new("Frame")
 InfoPanel.Name = "InfoPanel"
@@ -1587,7 +1554,6 @@ local function updateTabVisuals()
         InfoTabBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 100)
         InfoTabBtn.TextColor3 = Color3.new(1, 1, 1)
     end
-    updateButtonVisibility()
 end
 
 LogTabBtn.MouseButton1Click:Connect(function()
@@ -1614,6 +1580,10 @@ task.spawn(function()
         if currentRedCount ~= lastRedCount then
             lastRedCount = currentRedCount
             updateRedListUI()
+        end
+
+        if isEventLoopMode then
+            updateLoopInfoFrame()
         end
 
         if #MainMemory == lastCount then continue end
@@ -1651,13 +1621,15 @@ task.spawn(function()
                 b.MouseButton1Click:Connect(function()
                     local buttonGUID = b:GetAttribute("GUID")
                     if buttonGUID then
-                        currentSelectionGUID = buttonGUID
-                        currentLoopGUID = nil
-                        updateDetailsView()
-                        refreshSelectionColors()
-                        if eventLoopMode then
-                            updateEventLoopInfoUI()
-                            updateButtonVisibility()
+                        if isEventLoopMode then
+                            currentSelectionGUID = buttonGUID
+                            selectedLoopGUID = nil
+                            updateLoopListUI()
+                            updateLoopInfoFrame()
+                        else
+                            currentSelectionGUID = buttonGUID
+                            updateDetailsView()
+                            refreshSelectionColors()
                         end
                     end
                 end)
