@@ -658,7 +658,7 @@ ArgsLabel.Parent = LoopInfoFrame
 -- ==================== BAN LIST & EVENT LOOP BUTTONS ====================
 local EventLoopBtn = Instance.new("TextButton")
 EventLoopBtn.Size = UDim2.new(0, 150, 0, 24)
-EventLoopBtn.Position = UDim2.new(0, 662, 0, 90)
+EventLoopBtn.Position = UDim2.new(0, 662, 0, 80)
 EventLoopBtn.BackgroundColor3 = Color3.fromRGB(200, 150, 0)
 EventLoopBtn.Text = "EVENT LOOP"
 EventLoopBtn.TextColor3 = Color3.new(1, 1, 1)
@@ -671,8 +671,8 @@ elc.CornerRadius = UDim.new(0, 4)
 elc.Parent = EventLoopBtn
 
 LoopListScroll = Instance.new("ScrollingFrame")
-LoopListScroll.Position = UDim2.new(0, 662, 0, 118)
-LoopListScroll.Size = UDim2.new(0, 150, 0, 100)
+LoopListScroll.Position = UDim2.new(0, 662, 0, 108)
+LoopListScroll.Size = UDim2.new(0, 150, 0, 85)
 LoopListScroll.BackgroundColor3 = Color3.fromRGB(30, 30, 15)
 LoopListScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
 LoopListScroll.BorderSizePixel = 0
@@ -687,7 +687,7 @@ lll.Parent = LoopListScroll
 
 local BanListTitle = Instance.new("TextLabel")
 BanListTitle.Size = UDim2.new(0, 150, 0, 20)
-BanListTitle.Position = UDim2.new(0, 662, 0, 225)
+BanListTitle.Position = UDim2.new(0, 662, 0, 205)
 BanListTitle.BackgroundTransparency = 1
 BanListTitle.Text = "BAN LIST"
 BanListTitle.TextColor3 = Color3.fromRGB(255, 100, 100)
@@ -696,8 +696,8 @@ BanListTitle.TextSize = 14
 BanListTitle.Parent = ContentFrame
 
 RedListScroll = Instance.new("ScrollingFrame")
-RedListScroll.Position = UDim2.new(0, 662, 0, 247)
-RedListScroll.Size = UDim2.new(0, 150, 0, 118)
+RedListScroll.Position = UDim2.new(0, 662, 0, 227)
+RedListScroll.Size = UDim2.new(0, 150, 0, 138)
 RedListScroll.BackgroundColor3 = Color3.fromRGB(30, 15, 15)
 RedListScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
 RedListScroll.BorderSizePixel = 0
@@ -1150,7 +1150,7 @@ local ltic = Instance.new("UICorner")
 ltic.CornerRadius = UDim.new(0, 4)
 ltic.Parent = LoopTimeInput
 
-StopLoopBtn = createBotBtn("STOP LOOP", UDim2.new(0, 205, 0, 256), UDim2.new(0, 448, 0, 120), Color3.fromRGB(150, 50, 50))
+StopLoopBtn = createBotBtn("STOP LOOP", UDim2.new(0, 432, 0, 256), UDim2.new(0, 220, 0, 55), Color3.fromRGB(150, 50, 50))
 StopLoopBtn.Visible = false
 
 -- ==================== EVENT LOOP LOGIC ====================
@@ -1161,10 +1161,7 @@ EventLoopBtn.MouseButton1Click:Connect(function()
         DetailsScroll.Visible = false
         LoopInfoFrame.Visible = true
         
-        CopyArgsBtn.Visible = false
-        SortBtn.Visible = false
-        CopyScriptBtn.Visible = false
-        ExecuteBtn.Visible = false
+        -- Скрываем только кнопки очистки, чтобы освободить место под зеленые зоны
         ClearLogBtn.Visible = false
         ClearSelfBtn.Visible = false
 
@@ -1176,10 +1173,6 @@ EventLoopBtn.MouseButton1Click:Connect(function()
         DetailsScroll.Visible = true
         LoopInfoFrame.Visible = false
         
-        CopyArgsBtn.Visible = true
-        SortBtn.Visible = true
-        CopyScriptBtn.Visible = true
-        ExecuteBtn.Visible = true
         ClearLogBtn.Visible = true
         ClearSelfBtn.Visible = true
 
@@ -1189,6 +1182,7 @@ EventLoopBtn.MouseButton1Click:Connect(function()
         selectedLoopGUID = nil
     end
     updateLoopListUI()
+    updateLoopInfoFrame()
 end)
 
 StartLoopBtn.MouseButton1Click:Connect(function()
@@ -1248,7 +1242,7 @@ function updateLoopInfoFrame()
         if loop then
             SelEventLabel.Text = "Selected event: " .. loop.name
             SelTimeLabel.Text = "Selected time: " .. tostring(loop.interval)
-            ArgsLabel.Text = "Path: " .. loop.path .. "\n\nArguments: " .. loop.argsStr .. "\n\nRuns: " .. tostring(loop.runs)
+            ArgsLabel.Text = "Path: " .. loop.path .. "\n\nArguments: " .. (loop.argsStr ~= "" and loop.argsStr or "None") .. "\n\nRuns: " .. tostring(loop.runs)
             StartLoopBtn.Visible = false
             LoopTimeInput.Visible = false
             StopLoopBtn.Visible = true
@@ -1264,7 +1258,7 @@ function updateLoopInfoFrame()
             if ev then
                 SelEventLabel.Text = "Selected event: " .. ev.name
                 SelTimeLabel.Text = "Selected time: " .. (LoopTimeInput.Text ~= "" and LoopTimeInput.Text or "1")
-                ArgsLabel.Text = "Arguments: " .. ev.argsStr
+                ArgsLabel.Text = "Arguments: " .. (ev.argsStr ~= "" and ev.argsStr or "None")
             else
                 SelEventLabel.Text = "Selected event: None"
                 SelTimeLabel.Text = "Selected time: 1"
@@ -1275,8 +1269,10 @@ function updateLoopInfoFrame()
             SelTimeLabel.Text = "Selected time: 1"
             ArgsLabel.Text = "Arguments: None"
         end
-        StartLoopBtn.Visible = true
-        LoopTimeInput.Visible = true
+        if isEventLoopMode then
+            StartLoopBtn.Visible = true
+            LoopTimeInput.Visible = true
+        end
         StopLoopBtn.Visible = false
     end
 end
@@ -1626,6 +1622,7 @@ task.spawn(function()
                             selectedLoopGUID = nil
                             updateLoopListUI()
                             updateLoopInfoFrame()
+                            refreshSelectionColors() -- Фикс: принудительное обновление цвета
                         else
                             currentSelectionGUID = buttonGUID
                             updateDetailsView()
