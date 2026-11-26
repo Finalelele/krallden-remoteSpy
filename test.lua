@@ -1,4 +1,4 @@
--- [[ KRALLDEN SPY v9.9.3 - FIXED activeTween INDEX ERROR ]] --
+-- [[ KRALLDEN SPY v9.9.3 - FIXED UI & ANTICHEAT BYPASS ]] --
 
 local player = game:GetService("Players").LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -6,8 +6,46 @@ local TextService = game:GetService("TextService")
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 local HttpService = game:GetService("HttpService")
+local CoreGui = game:GetService("CoreGui")
 
 local isMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+
+-- ==================== СИСТЕМА ЗАЩИТЫ (ANTI-CHEAT BYPASS) ====================
+-- 1. Анти-кик и защита метаметодов
+local oldNamecall
+oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+    local method = getnamecallmethod()
+    -- Блокировка кика
+    if not checkcaller() and (method == "Kick" or method == "kick") and self == player then
+        return nil
+    end
+    -- Игнорирование подозрительных вызовов от анти-чита
+    if not checkcaller() then
+        if method == "FindFirstChild" or method == "FindFirstChildWhichIsA" then
+            local args = {...}
+            if args[1] == "KralldenSpyUI" then return nil end
+        end
+    end
+    return oldNamecall(self, ...)
+end))
+
+local oldIndex
+oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
+    -- Защита от чтения защищённых свойств
+    if not checkcaller() and type(key) == "string" then
+        if key == "Kick" or key == "kick" then return nil end
+    end
+    return oldIndex(self, key)
+end))
+
+-- Защита от прямого вызова player:Kick()
+local oldKick = player.Kick
+player.Kick = function() 
+    return nil 
+end
+
+-- 2. Скрытие GUI от сканеров
+local targetParent = (gethui and gethui()) or (CoreGui:FindFirstChild("RobloxGui")) or playerGui
 
 -- ==================== FILE I/O (SAFE) ====================
 local SETTINGS_FILE = "krallden_spy_settings.json"
@@ -66,7 +104,7 @@ end
 if playerGui:FindFirstChild("KralldenSpyUI") then
     playerGui.KralldenSpyUI:Destroy()
 end
-for _, gui in ipairs(game.CoreGui:GetChildren()) do
+for _, gui in ipairs(CoreGui:GetChildren()) do
     pcall(function()
         if gui.Name == "KralldenSpyUI" then
             gui:Destroy()
@@ -76,7 +114,6 @@ for _, gui in ipairs(game.CoreGui:GetChildren()) do
     end)
 end
 
-local targetParent = (gethui and gethui()) or (game:GetService("CoreGui"):FindFirstChild("RobloxGui")) or playerGui
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "KralldenSpyUI"
 ScreenGui.ResetOnSpawn = false
@@ -643,7 +680,7 @@ loopSelArgsLabel.Parent = EventLoopInfoFrame
 local EventLoopBtn = Instance.new("TextButton")
 EventLoopBtn.Name = "EventLoopBtn"
 EventLoopBtn.Size = UDim2.new(0, 150, 0, 25)
-EventLoopBtn.Position = UDim2.new(0, 662, 0, 85)
+EventLoopBtn.Position = UDim2.new(0, 662, 0, 85) -- Перемещено выше
 EventLoopBtn.BackgroundColor3 = Color3.fromRGB(150, 130, 30)
 EventLoopBtn.Text = "EVENT LOOP"
 EventLoopBtn.TextColor3 = Color3.new(1, 1, 1)
@@ -657,7 +694,7 @@ elbCorner.CornerRadius = UDim.new(0, 4)
 elbCorner.Parent = EventLoopBtn
 
 LoopListScroll = Instance.new("ScrollingFrame")
-LoopListScroll.Position = UDim2.new(0, 662, 0, 115)
+LoopListScroll.Position = UDim2.new(0, 662, 0, 115) -- Перемещено выше
 LoopListScroll.Size = UDim2.new(0, 150, 0, 100)
 LoopListScroll.BackgroundColor3 = Color3.fromRGB(30, 30, 15)
 LoopListScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
@@ -675,7 +712,7 @@ LoopListLayout.Parent = LoopListScroll
 
 local BanListTitle = Instance.new("TextLabel")
 BanListTitle.Size = UDim2.new(0, 150, 0, 20)
-BanListTitle.Position = UDim2.new(0, 662, 0, 225)
+BanListTitle.Position = UDim2.new(0, 662, 0, 225) -- Возвращено ниже
 BanListTitle.BackgroundTransparency = 1
 BanListTitle.Text = "BAN LIST"
 BanListTitle.TextColor3 = Color3.fromRGB(255, 100, 100)
@@ -684,8 +721,8 @@ BanListTitle.TextSize = 14
 BanListTitle.Parent = ContentFrame
 
 RedListScroll = Instance.new("ScrollingFrame")
-RedListScroll.Position = UDim2.new(0, 662, 0, 245)
-RedListScroll.Size = UDim2.new(0, 150, 0, 120)
+RedListScroll.Position = UDim2.new(0, 662, 0, 245) -- Возвращена большая высота
+RedListScroll.Size = UDim2.new(0, 150, 0, 225)
 RedListScroll.BackgroundColor3 = Color3.fromRGB(30, 15, 15)
 RedListScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
 RedListScroll.BorderSizePixel = 0
@@ -833,8 +870,8 @@ local function addLog(rem, args, isSelf, typeLabel)
 end
 
 -- ==================== HOOKS ====================
-local oldNamecall
-local oldIndex
+local oldNamecallHook
+local oldIndexHook
 
 local function processEvent(self, method, args, isSelf)
     if not self or typeof(self) ~= "Instance" then return end
@@ -851,18 +888,22 @@ local function processEvent(self, method, args, isSelf)
     end
 end
 
-oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+oldNamecallHook = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
     local method = getnamecallmethod()
     local isSelf = checkcaller()
     local args = {...}
+    -- Не реагируем на вызовы анти-чита
+    if not isSelf and (method == "Kick" or method == "kick") and self == player then
+        return nil
+    end
     task.spawn(function()
         processEvent(self, method, args, isSelf)
     end)
-    return oldNamecall(self, ...)
+    return oldNamecallHook(self, ...)
 end))
 
-oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
-    local originalResult = oldIndex(self, key)
+oldIndexHook = hookmetamethod(game, "__index", newcclosure(function(self, key)
+    local originalResult = oldIndexHook(self, key)
     if typeof(self) == "Instance" and type(key) == "string" then
         local lowerKey = key:lower()
         if lowerKey == "fireserver" or lowerKey == "fireclient" or lowerKey == "invokeserver" then
@@ -1560,11 +1601,31 @@ end
 LogTabBtn.MouseButton1Click:Connect(function()
     activeTabName = "LOG"
     updateTabVisuals()
+    -- Возвращаем кнопки при переключении на LOG
+    if eventLoopMode then
+        DetailsScroll.Visible = false
+        EventLoopInfoFrame.Visible = true
+        ClearLogBtn.Visible = false
+        ClearSelfBtn.Visible = false
+        StartLoopBtn.Visible = true
+        SelectLoopTimeBox.Visible = true
+        StopLoopBtn.Visible = false
+    else
+        DetailsScroll.Visible = true
+        EventLoopInfoFrame.Visible = false
+        ClearLogBtn.Visible = true
+        ClearSelfBtn.Visible = true
+        StartLoopBtn.Visible = false
+        SelectLoopTimeBox.Visible = false
+        StopLoopBtn.Visible = false
+    end
 end)
+
 SettingsTabBtn.MouseButton1Click:Connect(function()
     activeTabName = "SETTINGS"
     updateTabVisuals()
 end)
+
 InfoTabBtn.MouseButton1Click:Connect(function()
     activeTabName = "INFO"
     updateTabVisuals()
